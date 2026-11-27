@@ -27,7 +27,9 @@ def supabase():
 
 
 bundle = load_model()
-pipe = bundle["pipeline"]
+best_name = bundle["model_name"]
+# Older bundles hold only the selected model.
+pipelines = bundle.get("pipelines", {best_name: bundle["pipeline"]})
 
 st.title("🏦 CreditWise Loan Checker")
 st.write("Enter your details to see whether your loan is likely to be **approved**, "
@@ -78,15 +80,27 @@ if submitted:
         "Gender": gender, "Employer_Category": employer,
     }
     X = pd.DataFrame([applicant])[bundle["features"]]
-    prob = float(pipe.predict_proba(X)[0, 1])
+    probs = {name: float(p.predict_proba(X)[0, 1]) for name, p in pipelines.items()}
+    # The saved record and the tips use the selected (best F1) model.
+    prob = probs[best_name]
     approved = prob >= 0.5
 
     st.divider()
-    if approved:
-        st.success(f"### ✅ Likely to be APPROVED\nApproval probability: **{prob:.0%}**")
-    else:
-        st.error(f"### ❌ Likely to be REJECTED\nApproval probability: **{prob:.0%}**")
-    st.progress(prob)
+    st.subheader("Prediction from each model")
+    for col, (name, p) in zip(st.columns(len(probs)), probs.items()):
+        with col:
+            st.markdown(f"**{name}**" + (" · selected model" if name == best_name else ""))
+            if p >= 0.5:
+                st.success(f"✅ Likely to be **APPROVED**\n\nApproval probability: **{p:.0%}**")
+            else:
+                st.error(f"❌ Likely to be **REJECTED**\n\nApproval probability: **{p:.0%}**")
+            st.progress(p)
+            m = bundle["metrics"].get(name)
+            if m:
+                st.caption(f"Test accuracy {m['accuracy']:.1%} · F1 {m['f1']:.1%}")
+    if len({p >= 0.5 for p in probs.values()}) > 1:
+        st.warning(f"The models disagree. **{best_name}** scored higher on the test set, "
+                   "so its answer is the more reliable one.")
 
     tips = []
     if dti > 0.4:
@@ -117,11 +131,11 @@ if submitted:
                 st.caption("Note: your result could not be saved this time.")
 
 with st.expander("About the model"):
-    m = bundle["metrics"][bundle["model_name"]]
-    st.write(f"Model: **{bundle['model_name']}** (version {bundle['version']}), selected by F1 score "
-             f"over KNN and Logistic Regression.")
-    st.write(f"Test-set accuracy {m['accuracy']:.1%} · precision {m['precision']:.1%} · "
-             f"recall {m['recall']:.1%} · F1 {m['f1']:.1%}")
+    st.write(f"Both models are trained on the same data (version {bundle['version']}). "
+             f"**{best_name}** is the selected model because it has the higher F1 score on the test set.")
+    for name, m in bundle["metrics"].items():
+        st.write(f"**{name}**: accuracy {m['accuracy']:.1%} · precision {m['precision']:.1%} · "
+                 f"recall {m['recall']:.1%} · F1 {m['f1']:.1%}")
     st.caption("Trained on the CreditWise dataset (1,000 historical applications). "
                "Its incomes range from about ₹2,000 to ₹20,000 a month, so results outside that range are less reliable. "
                "This is a student project for learning purposes, not financial advice or a real credit decision.")

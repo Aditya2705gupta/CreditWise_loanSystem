@@ -1,4 +1,4 @@
-"""Train both notebook models, pick the best by F1, save it, and log the run to Supabase.
+"""Train both notebook models, save both (marking the best by F1), and log the run to Supabase.
 
 Usage:
   python train.py            # read training data from Supabase (falls back to the CSV)
@@ -53,12 +53,13 @@ def main():
 
     best = max(results, key=lambda n: results[n][1]["f1"])
     version = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    # Refit the winning pipeline on all labelled data before saving.
-    final = build_pipeline(best).fit(X, y)
+    # Refit every model on all labelled data before saving, so the website can show each one's prediction.
+    pipelines = {n: build_pipeline(n).fit(X, y) for n in MODELS}
     MODEL_PATH.parent.mkdir(exist_ok=True)
-    joblib.dump({"pipeline": final, "model_name": best, "version": version, "features": FEATURES,
-                 "metrics": {n: m for n, (_, m) in results.items()}, "source": source}, MODEL_PATH)
-    print(f"Saved best model: {best} (version {version}) -> {MODEL_PATH.relative_to(ROOT)}")
+    joblib.dump({"pipeline": pipelines[best], "pipelines": pipelines, "model_name": best, "version": version,
+                 "features": FEATURES, "metrics": {n: m for n, (_, m) in results.items()}, "source": source},
+                MODEL_PATH)
+    print(f"Saved models: {', '.join(pipelines)} (best: {best}, version {version}) -> {MODEL_PATH.relative_to(ROOT)}")
 
     client = get_client(admin=True)
     if client:
